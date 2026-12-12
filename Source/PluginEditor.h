@@ -36,6 +36,7 @@ private:
     void syncPresetBox();
     void layoutCanvas();
 
+    theme::Assets::Holder assets;   // first: fonts and shared images outlive everything that draws with them
     BlackLightChorusProcessor& proc;
     theme::LookAndFeel lnf;
 

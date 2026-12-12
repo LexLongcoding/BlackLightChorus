@@ -5,19 +5,41 @@ namespace theme
 {
 using namespace juce;
 
-static Typeface::Ptr displayFace()
+static Assets* liveAssets = nullptr;   // message thread only
+
+Assets::Assets()
 {
-    static auto tf = Typeface::createSystemTypefaceFor (BinaryData::ArchivoBlackRegular_ttf, BinaryData::ArchivoBlackRegular_ttfSize);
-    return tf;
-}
-static Typeface::Ptr monoFace()
-{
-    static auto tf = Typeface::createSystemTypefaceFor (BinaryData::ShareTechMonoRegular_ttf, BinaryData::ShareTechMonoRegular_ttfSize);
-    return tf;
+    display = Typeface::createSystemTypefaceFor (BinaryData::ArchivoBlackRegular_ttf, BinaryData::ArchivoBlackRegular_ttfSize);
+    mono    = Typeface::createSystemTypefaceFor (BinaryData::ShareTechMonoRegular_ttf, BinaryData::ShareTechMonoRegular_ttfSize);
+
+    halo = Image (Image::ARGB, 160, 160, true);
+    Graphics g (halo);
+    ColourGradient grad (glowGreen.withAlpha (0.55f), 80, 80, glowGreen.withAlpha (0.0f), 80, 0, true);
+    grad.addColour (0.45, glowGreen.withAlpha (0.22f));
+    grad.addColour (0.75, glowGreen.withAlpha (0.06f));
+    g.setGradientFill (grad);
+    g.fillEllipse (0, 0, 160, 160);
+
+    liveAssets = this;
 }
 
-Font displayFont (float h) { return Font (FontOptions (displayFace()).withHeight (h)); }
-Font monoFont (float h)    { return Font (FontOptions (monoFace()).withHeight (h)); }
+Assets::~Assets()
+{
+    if (liveAssets == this) liveAssets = nullptr;
+}
+
+const Assets* assets() { return liveAssets; }
+
+Font displayFont (float h)
+{
+    if (auto* a = assets()) return Font (FontOptions (a->display).withHeight (h));
+    return Font (FontOptions (h, Font::bold));
+}
+Font monoFont (float h)
+{
+    if (auto* a = assets()) return Font (FontOptions (a->mono).withHeight (h));
+    return Font (FontOptions (Font::getDefaultMonospacedFontName(), h, Font::plain));
+}
 
 void fluoroText (Graphics& g, const String& text, Rectangle<float> r, Justification j, const Font& f, Colour lit, float uv, float haloScale)
 {

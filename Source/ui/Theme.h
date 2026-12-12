@@ -35,6 +35,19 @@ inline Colour fluoro (Colour lit, float uv, Colour unlit = unlitText)
     return unlit.interpolatedWith (lit, ambient (uv));
 }
 
+// Fonts and shared images live here, NOT in static variables: a static font or image is only released when the
+// host unloads the plugin's DLL, after the host has shut down its graphics system, which can hang the host on exit
+// (seen in Cubase). Every editor holds an Assets::Holder; the assets are freed when the last editor closes.
+struct Assets
+{
+    Assets();
+    ~Assets();
+    juce::Typeface::Ptr display, mono;
+    juce::Image halo;                     // soft green glow drawn behind the knobs
+    using Holder = juce::SharedResourcePointer<Assets>;
+};
+const Assets* assets();                  // nullptr when no editor is open
+
 juce::Font displayFont (float height);   // Archivo Black
 juce::Font monoFont (float height);      // Share Tech Mono
 

@@ -4,6 +4,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "Presets.h"
+#include <thread>
 
 static int failures = 0;
 static void check (bool ok, const juce::String& what)
@@ -185,6 +186,27 @@ int main (int argc, char** argv)
         }
         std::printf ("       2000 px window: resize %.1f ms, tube %.1f ms, transport %.1f ms, whole window %.1f ms\n", resize, tube / 10, tp / 10, full / 10);
         check (tp / 10 < 6.0 && tube / 10 < 12.0, "2000 px window: per-tick repaints stay small");
+    }
+
+    // shutdown: fonts and images must be released when the last editor closes (not at DLL unload)
+    {
+        check (theme::assets() == nullptr, "no shared assets alive with no editor open");
+        for (int round = 0; round < 3; ++round)
+        {
+            std::unique_ptr<juce::AudioProcessorEditor> a (proc.createEditor());
+            std::unique_ptr<juce::AudioProcessorEditor> b (proc.createEditor());   // two windows share one set
+            auto snap = a->createComponentSnapshot (a->getLocalBounds(), true, 1.0f);
+            b.reset();
+            if (theme::assets() == nullptr) { check (false, "assets kept while one editor is still open"); break; }
+        }
+        check (theme::assets() == nullptr, "shared fonts and images released when the last editor closes");
+
+        // processor teardown with a preset change still queued from the "audio thread"
+        auto p2 = std::make_unique<BlackLightChorusProcessor>();
+        std::thread t ([&] { p2->setCurrentProgram (4); });
+        t.join();
+        p2.reset();
+        check (true, "processor deleted with a queued preset change: no crash or hang");
     }
 
     std::printf ("\n%s (%d failure%s)\n", failures == 0 ? "ALL PASSED" : "FAILED", failures, failures == 1 ? "" : "s");

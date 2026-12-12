@@ -6,22 +6,6 @@ namespace
 {
 constexpr float kStart = -2.36f, kEnd = 2.36f;   // rotary range, radians from 12 o'clock
 
-// soft radial halo, rendered once and drawn at any size with any opacity
-const Image& haloSprite()
-{
-    static Image img = []
-    {
-        Image im (Image::ARGB, 160, 160, true);
-        Graphics g (im);
-        ColourGradient grad (theme::glowGreen.withAlpha (0.55f), 80, 80, theme::glowGreen.withAlpha (0.0f), 80, 0, true);
-        grad.addColour (0.45, theme::glowGreen.withAlpha (0.22f));
-        grad.addColour (0.75, theme::glowGreen.withAlpha (0.06f));
-        g.setGradientFill (grad);
-        g.fillEllipse (0, 0, 160, 160);
-        return im;
-    }();
-    return img;
-}
 }
 
 UvKnob::UvKnob (AudioProcessorValueTreeState& apvts, const String& paramId, const String& displayName, Colour accentColour)
@@ -73,12 +57,13 @@ void UvKnob::drawCap (Graphics& g, Point<float> c, float R, float angle, float u
 
     // halo: the pigment glows into the dark around it
     if (uv > 0.02f)
-    {
-        const float hs = R * 3.0f;
-        g.setOpacity (jlimit (0.0f, 1.0f, uv * 0.9f));
-        g.drawImage (haloSprite(), Rectangle<float> (hs, hs).withCentre (c), RectanglePlacement::stretchToFit);
-        g.setOpacity (1.0f);
-    }
+        if (auto* a = theme::assets(); a != nullptr && a->halo.isValid())
+        {
+            const float hs = R * 3.0f;
+            g.setOpacity (jlimit (0.0f, 1.0f, uv * 0.9f));
+            g.drawImage (a->halo, Rectangle<float> (hs, hs).withCentre (c), RectanglePlacement::stretchToFit);
+            g.setOpacity (1.0f);
+        }
 
     // drop shadow on the panel
     g.setColour (Colours::black.withAlpha (0.55f));

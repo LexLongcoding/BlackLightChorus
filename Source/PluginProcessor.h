@@ -7,6 +7,7 @@ class BlackLightChorusProcessor : public juce::AudioProcessor, private juce::Asy
 {
 public:
     BlackLightChorusProcessor();
+    ~BlackLightChorusProcessor() override { cancelPendingUpdate(); }
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override {}

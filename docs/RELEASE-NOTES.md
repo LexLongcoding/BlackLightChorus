@@ -1,5 +1,13 @@
 # Release notes
 
+## 1.0.2
+**Fixes Cubase hanging when a project is closed.**
+- The plugin's fonts and the knobs' glow image were kept until Windows unloaded the plugin, after the host had
+  already shut down its graphics system; releasing them that late could hang the host on exit. They now belong to
+  the plugin window and are released as soon as the last window closes.
+- A preset change still waiting to be applied is cancelled cleanly when the plugin is removed.
+- The sound is unchanged.
+
 ## 1.0.1
 **Fixes Cubase freezing.**
 - The window was too heavy to draw: every frame it repainted the whole tube area and the transport display, and
