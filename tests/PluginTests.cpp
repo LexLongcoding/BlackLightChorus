@@ -109,12 +109,82 @@ int main (int argc, char** argv)
             if (s.mix >= 0.0f) proc.apvts.getParameter ("mix")->setValueNotifyingHost (s.mix);
             std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
             auto* e = dynamic_cast<BlackLightChorusEditor*> (ed.get());
+            e->animateWhenHidden = true;
             for (int f = 0; f < 45; ++f) { feed (proc, 3); e->refresh (1.0f / 30.0f); }
             auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, s.scale);
             savePng (img, dir.getChildFile (s.file));
             std::printf ("       %s: uv %.2f tube %.2f\n", s.file, e->currentUv(), e->currentTube());
             check (dir.getChildFile (s.file).existsAsFile(), juce::String ("screenshot ") + s.file);
         }
+    }
+
+    // paint cost: what one timer tick repaints (tube + transport display), and the whole window
+    {
+        proc.setCurrentProgram (0);
+        std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
+        auto* e = dynamic_cast<BlackLightChorusEditor*> (ed.get());
+        e->animateWhenHidden = true;
+        for (float scale : { 1.0f, 2.0f })
+        {
+            double full = 0, tick = 0, bg = 0; const int frames = 40;
+            float lastTube = -1.0f; int tubeRepaints = 0;
+            for (int f = 0; f < frames + 5; ++f)
+            {
+                feed (proc, 3); e->refresh (1.0f / 30.0f);
+                auto t0 = juce::Time::getMillisecondCounterHiRes();
+                auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, scale);
+                const double tf = juce::Time::getMillisecondCounterHiRes() - t0;
+                t0 = juce::Time::getMillisecondCounterHiRes();
+                const float before = e->currentTube();
+                (void) before;
+                auto part = ed->createComponentSnapshot ({ 24, 176, 952, 88 }, true, scale);   // repainted every tick
+                if (e->currentTube() != lastTube) { auto bar = ed->createComponentSnapshot ({ 0, 0, 1000, 172 }, true, scale); ++tubeRepaints; }
+                lastTube = e->currentTube();
+                const double tt = juce::Time::getMillisecondCounterHiRes() - t0;
+                if (f >= 5) { full += tf; tick += tt; }
+            }
+            auto t0 = juce::Time::getMillisecondCounterHiRes();
+            ed->setSize (1000, 660); ed->resized();
+            bg = juce::Time::getMillisecondCounterHiRes() - t0;
+            std::printf ("       paint %.0fx: tick %.1f ms, whole window %.1f ms, background re-render %.1f ms, tube repainted in %d of %d ticks\n",
+                         scale, tick / frames, full / frames, bg, tubeRepaints, frames + 5);
+            for (auto [nm, r] : { std::pair<const char*, juce::Rectangle<int>> { "tube", { 0, 0, 1000, 172 } }, { "transport", { 24, 176, 952, 88 } } })
+            {
+                auto t1 = juce::Time::getMillisecondCounterHiRes();
+                for (int i = 0; i < 20; ++i) auto part = ed->createComponentSnapshot (r, true, scale);
+                std::printf ("         %s %.1f ms\n", nm, (juce::Time::getMillisecondCounterHiRes() - t1) / 20.0);
+            }
+            if (scale == 1.0f)
+                check (tick / frames < 4.0, "a timer tick's repaint is cheap (" + juce::String (tick / frames, 1) + " ms, frame budget 33 ms)");
+            else
+                check (tick / frames < 6.0, "a timer tick's repaint at 2x is cheap (" + juce::String (tick / frames, 1) + " ms)");
+        }
+    }
+
+    // a 2000 px window (what a 200% HiDPI screen draws): images are rendered at that size, no upscaling
+    {
+        std::unique_ptr<juce::AudioProcessorEditor> ed (proc.createEditor());
+        auto* e = dynamic_cast<BlackLightChorusEditor*> (ed.get());
+        e->animateWhenHidden = true;
+        auto t0 = juce::Time::getMillisecondCounterHiRes();
+        ed->setSize (2000, 1320);
+        const double resize = juce::Time::getMillisecondCounterHiRes() - t0;
+        for (int f = 0; f < 5; ++f) { feed (proc, 3); e->refresh (1.0f / 30.0f); }
+        double tube = 0, tp = 0, full = 0;
+        for (int i = 0; i < 10; ++i)
+        {
+            t0 = juce::Time::getMillisecondCounterHiRes();
+            auto a = ed->createComponentSnapshot ({ 0, 0, 2000, 344 }, true, 1.0f);
+            tube += juce::Time::getMillisecondCounterHiRes() - t0;
+            t0 = juce::Time::getMillisecondCounterHiRes();
+            auto b = ed->createComponentSnapshot ({ 48, 352, 1904, 176 }, true, 1.0f);
+            tp += juce::Time::getMillisecondCounterHiRes() - t0;
+            t0 = juce::Time::getMillisecondCounterHiRes();
+            auto c = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+            full += juce::Time::getMillisecondCounterHiRes() - t0;
+        }
+        std::printf ("       2000 px window: resize %.1f ms, tube %.1f ms, transport %.1f ms, whole window %.1f ms\n", resize, tube / 10, tp / 10, full / 10);
+        check (tp / 10 < 6.0 && tube / 10 < 12.0, "2000 px window: per-tick repaints stay small");
     }
 
     std::printf ("\n%s (%d failure%s)\n", failures == 0 ? "ALL PASSED" : "FAILED", failures, failures == 1 ? "" : "s");

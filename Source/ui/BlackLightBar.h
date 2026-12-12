@@ -8,7 +8,10 @@ class BlackLightBar : public juce::Component
 {
 public:
     BlackLightBar();
-    void setLevel (float brightness);       // 0..1
+    void setLevel (float brightness);       // 0..1 (quantised: repaints only when the change is visible)
+    // the editor's still background (canvas coordinates x scale), so the bar can be opaque and never makes
+    // the window behind it repaint
+    void setBackdrop (const juce::Image* image, float scale) { backdrop = image; backdropScale = scale; bakeBase(); repaint(); }
     float getLevel() const { return level; }
     void paint (juce::Graphics&) override;
     void resized() override;
@@ -17,6 +20,10 @@ public:
 
 private:
     void renderStatic();
+    void bakeBase();               // backdrop slice + fixture in one image: one blit per repaint
+    juce::Image base;
     float level = 0.0f;
+    const juce::Image* backdrop = nullptr;
+    float backdropScale = 1.0f;
     juce::Image bloom, fixture;
 };

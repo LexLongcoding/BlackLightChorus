@@ -18,20 +18,78 @@ void TapePath::update (const State& s, float dt)
     repaint();
 }
 
-void TapePath::paint (Graphics& g)
+namespace
 {
+struct Geo
+{
+    float cy, reelR, recX, x1, tapeY;
+    Point<float> supply, takeup;
+};
+Geo geometry (Rectangle<float> b)
+{
+    Geo g;
+    g.cy = b.getCentreY() + 4.0f;
+    g.reelR = b.getHeight() * 0.36f;
+    g.supply = { b.getX() + 18.0f + g.reelR, g.cy };
+    g.takeup = { b.getRight() - 18.0f - g.reelR, g.cy };
+    g.recX = g.supply.x + g.reelR + 40.0f;
+    g.x1 = g.takeup.x - g.reelR - 90.0f;
+    g.tapeY = g.cy - 2.0f;
+    return g;
+}
+}
+
+void TapePath::renderStill()
+{
+    const float sc = 2.0f;
+    still = Image (Image::RGB, jmax (1, roundToInt ((float) getWidth() * sc)), jmax (1, roundToInt ((float) getHeight() * sc)), true);
+    Graphics g (still);
+    g.addTransform (AffineTransform::scale (sc));
     const auto b = getLocalBounds().toFloat();
     const float uv = st.uv;
+    const auto geo = geometry (b);
 
-    // housing
+    g.fillAll (theme::panel);
     g.setColour (Colour (0xff08070c));
     g.fillRoundedRectangle (b, 8.0f);
     g.setColour (theme::fluoro (theme::paintPink, uv, Colour (0xff2c2833)).withAlpha (0.55f));
     g.drawRoundedRectangle (b.reduced (0.5f), 8.0f, 1.0f);
 
-    const float cy = b.getCentreY() + 4.0f;
-    const float reelR = b.getHeight() * 0.36f;
-    const Point<float> supply (b.getX() + 18.0f + reelR, cy), takeup (b.getRight() - 18.0f - reelR, cy);
+    // heads
+    const float maxSpan = 3.2f + 3.0f * 20.0f;
+    auto headX = [&] (int h) { return geo.recX + 40.0f + (geo.x1 - geo.recX - 40.0f) * ((float) h * st.spacingMs + 3.2f) / maxSpan; };
+    auto drawHead = [&] (float x, const String& label, bool active, Colour paint)
+    {
+        auto hr = Rectangle<float> (16.0f, 22.0f).withCentre ({ x, geo.tapeY + 13.0f });
+        ColourGradient chrome (Colour (active ? 0xffb9b7c2 : 0xff4a4852), hr.getX(), hr.getY(),
+                               Colour (active ? 0xff3c3a44 : 0xff1c1b21), hr.getRight(), hr.getBottom(), false);
+        g.setGradientFill (chrome);
+        g.fillRoundedRectangle (hr, 3.0f);
+        g.setColour (Colours::black.withAlpha (0.7f));
+        g.drawLine (x, hr.getY() + 1, x, hr.getY() + 6, 1.2f);   // head gap
+        theme::fluoroText (g, label, { x - 26.0f, hr.getBottom() + 2.0f, 52.0f, 14.0f }, Justification::centred,
+                           theme::monoFont (12.0f), active ? paint : Colour (0xff3a3540), active ? uv : 0.0f, 0.6f);
+    };
+    drawHead (geo.recX, "REC", true, theme::paintPink);
+    for (int h = 0; h < 4; ++h)
+        drawHead (headX (h), "PB" + String (h + 1), h < st.heads, theme::glowGreen);
+
+    theme::fluoroText (g, "TRANSPORT", { b.getX() + 14.0f, b.getY() + 6.0f, 200.0f, 14.0f }, Justification::left,
+                       theme::monoFont (12.0f), theme::paintPink, uv, 0.6f);
+}
+
+void TapePath::paint (Graphics& g)
+{
+    const auto b = getLocalBounds().toFloat();
+    const float uv = st.uv;
+
+    const int key = st.heads * 100000 + roundToInt (st.spacingMs * 100.0f) * 100 + roundToInt (uv * 99.0f);
+    if (key != staticKey || ! still.isValid()) { renderStill(); staticKey = key; }
+    g.drawImage (still, b, RectanglePlacement::stretchToFit);
+
+    const auto geo = geometry (b);
+    const float reelR = geo.reelR;
+    const Point<float> supply = geo.supply, takeup = geo.takeup;
 
     // reels (dark, with UV-painted spokes)
     auto drawReel = [&] (Point<float> c, float ang)
@@ -51,13 +109,7 @@ void TapePath::paint (Graphics& g)
     drawReel (supply, reelAngle);
     drawReel (takeup, reelAngle * 0.82f + 1.0f);
 
-    // head positions: record head, then playback heads at their spacing (scaled for display)
-    const float x0 = supply.x + reelR + 40.0f;
-    const float x1 = takeup.x - reelR - 90.0f;
-    const float recX = x0;
-    const float maxSpan = 3.2f + 3.0f * 20.0f;
-    auto headX = [&] (int h) { return recX + 40.0f + (x1 - recX - 40.0f) * ((float) h * st.spacingMs + 3.2f) / maxSpan; };
-    const float tapeY = cy - 2.0f;
+    const float x1 = geo.x1, tapeY = geo.tapeY;
 
     // tape ribbon (shakes with flutter: a travelling ripple whose size follows the transport)
     const float shake = jlimit (0.0f, 3.5f, std::abs (speedDev) * 220.0f + st.flutter * 0.8f);
@@ -80,23 +132,6 @@ void TapePath::paint (Graphics& g)
     for (float x = tx0 + std::fmod (tapePos, gap); x < tx1; x += gap)
         g.fillRect (x, tapeY - 1.0f, 6.0f, 2.0f);
 
-    // heads
-    auto drawHead = [&] (float x, const String& label, bool active, Colour paint)
-    {
-        auto hr = Rectangle<float> (16.0f, 22.0f).withCentre ({ x, tapeY + 13.0f });
-        ColourGradient chrome (Colour (active ? 0xffb9b7c2 : 0xff4a4852), hr.getX(), hr.getY(),
-                               Colour (active ? 0xff3c3a44 : 0xff1c1b21), hr.getRight(), hr.getBottom(), false);
-        g.setGradientFill (chrome);
-        g.fillRoundedRectangle (hr, 3.0f);
-        g.setColour (Colours::black.withAlpha (0.7f));
-        g.drawLine (x, hr.getY() + 1, x, hr.getY() + 6, 1.2f);   // head gap
-        theme::fluoroText (g, label, { x - 26.0f, hr.getBottom() + 2.0f, 52.0f, 14.0f }, Justification::centred,
-                           theme::monoFont (12.0f), active ? paint : Colour (0xff3a3540), active ? uv : 0.0f, 0.6f);
-    };
-    drawHead (recX, "REC", true, theme::paintPink);
-    for (int h = 0; h < 4; ++h)
-        drawHead (headX (h), "PB" + String (h + 1), h < st.heads, theme::glowGreen);
-
     // capstan + pinch roller
     const Point<float> cap (x1 + 46.0f, tapeY + 9.0f), roll (x1 + 46.0f, tapeY - 13.0f);
     g.setColour (Colour (0xff9a98a3));
@@ -108,9 +143,9 @@ void TapePath::paint (Graphics& g)
     g.drawLine (cap.x, cap.y, cap.x + 5.0f * std::cos (capAngle), cap.y + 5.0f * std::sin (capAngle), 1.5f);
 
     // labels
-    theme::fluoroText (g, "TRANSPORT", { b.getX() + 14.0f, b.getY() + 6.0f, 200.0f, 14.0f }, Justification::left,
-                       theme::monoFont (12.0f), theme::paintPink, uv, 0.6f);
-    const float pct = speedDev * 100.0f;
-    theme::fluoroText (g, String::formatted ("SPEED %+.2f%%", pct), { b.getRight() - 214.0f, b.getY() + 6.0f, 200.0f, 14.0f },
-                       Justification::right, theme::monoFont (12.0f), theme::paintCyan, uv, 0.6f);
+    // live readout: plain text, no halo (it changes every frame)
+    g.setFont (theme::monoFont (12.0f));
+    g.setColour (theme::fluoro (theme::paintCyan, uv));
+    g.drawText (String::formatted ("SPEED %+.2f%%", speedDev * 100.0f), Rectangle<float> (b.getRight() - 214.0f, b.getY() + 6.0f, 200.0f, 14.0f),
+                Justification::right, false);
 }

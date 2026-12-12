@@ -27,14 +27,12 @@ void fluoroText (Graphics& g, const String& text, Rectangle<float> r, Justificat
     {
         // halo: the text drawn faintly around itself, wider rings fainter
         const float glow = juce::jlimit (0.0f, 1.0f, uv) * haloScale;
-        for (auto [radius, alpha] : { std::pair<float, float> { 3.2f, 0.045f }, { 1.6f, 0.09f } })
+        // one ring of offset copies (kept cheap: this text is drawn on the host's UI thread)
+        g.setColour (lit.withAlpha (0.11f * glow));
+        for (int k = 0; k < 8; ++k)
         {
-            g.setColour (lit.withAlpha (alpha * glow));
-            for (int k = 0; k < 8; ++k)
-            {
-                const float ang = MathConstants<float>::twoPi * (float) k / 8.0f;
-                g.drawText (text, r.translated (radius * std::cos (ang), radius * std::sin (ang)), j, false);
-            }
+            const float ang = MathConstants<float>::twoPi * (float) k / 8.0f;
+            g.drawText (text, r.translated (2.2f * std::cos (ang), 2.2f * std::sin (ang)), j, false);
         }
     }
     g.setColour (unlitText.interpolatedWith (lit, a));

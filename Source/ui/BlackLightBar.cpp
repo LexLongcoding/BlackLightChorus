@@ -5,7 +5,7 @@ using namespace juce;
 
 BlackLightBar::BlackLightBar()
 {
-    setOpaque (false);
+    setOpaque (true);
     setInterceptsMouseClicks (false, false);
 }
 
@@ -15,12 +15,28 @@ Rectangle<float> BlackLightBar::tubeRect (Rectangle<float> b)
     return { b.getCentreX() - w * 0.5f, b.getY() + 74.0f, w, 22.0f };
 }
 
-void BlackLightBar::resized() { renderStatic(); }
+void BlackLightBar::resized() { renderStatic(); bakeBase(); }
+
+void BlackLightBar::bakeBase()
+{
+    const int w = getWidth(), h = getHeight();
+    if (w <= 0 || h <= 0) return;
+    const float s = jmax (1.0f, backdropScale);
+    base = Image (Image::RGB, roundToInt ((float) w * s), roundToInt ((float) h * s), false);
+    Graphics g (base);
+    if (backdrop != nullptr && backdrop->isValid())
+        g.drawImage (*backdrop, 0, 0, base.getWidth(), base.getHeight(), 0, 0,
+                     roundToInt ((float) w * backdropScale), roundToInt ((float) h * backdropScale));
+    else
+        g.fillAll (theme::wall);
+    g.addTransform (AffineTransform::scale (s));
+    g.drawImage (fixture, getLocalBounds().toFloat(), RectanglePlacement::stretchToFit);
+}
 
 void BlackLightBar::setLevel (float b)
 {
-    b = jlimit (0.0f, 1.0f, b);
-    if (std::abs (b - level) < 0.003f) return;
+    b = std::round (jlimit (0.0f, 1.0f, b) * 64.0f) / 64.0f;
+    if (b == level) return;
     level = b;
     repaint();
 }
@@ -121,14 +137,15 @@ void BlackLightBar::paint (Graphics& g)
     const auto tube = tubeRect (b);
     const float L = level;
 
+    if (base.isValid()) g.drawImage (base, b, RectanglePlacement::stretchToFit);
+    else g.fillAll (theme::wall);
+
     if (L > 0.003f)
     {
         g.setOpacity (jlimit (0.0f, 1.0f, 0.12f + 0.88f * L) * jmin (1.0f, L * 6.0f));
         g.drawImageAt (bloom, 0, 0);
         g.setOpacity (1.0f);
     }
-
-    g.drawImage (fixture, b, RectanglePlacement::stretchToFit);
 
     // the bracket catches the violet light
     if (L > 0.003f)

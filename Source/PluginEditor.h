@@ -21,9 +21,17 @@ public:
     void refresh (float dt);
     float currentUv() const { return uv; }
     float currentTube() const { return bar.getLevel(); }
+    bool animateWhenHidden = false;   // tests render the editor without putting it on screen
 
 private:
-    void timerCallback() override { refresh (1.0f / 30.0f); }
+    void timerCallback() override
+    {
+        const double now = juce::Time::getMillisecondCounterHiRes();
+        const float dt = lastTick > 0.0 ? (float) juce::jlimit (0.005, 0.25, (now - lastTick) * 0.001) : 1.0f / 30.0f;
+        lastTick = now;
+        refresh (dt);
+    }
+    double lastTick = 0.0;
     void renderBackground();
     void syncPresetBox();
     void layoutCanvas();
@@ -45,9 +53,14 @@ private:
 
     juce::Image background;
     float uv = -1.0f;            // UV level used for the paint (settings driven, quantised)
-    float tubeSmooth = 0.0f;
-    float glowSmooth = -1.0f;
-    float flickerPhase = 0.0f;
+    float pendingUv = -1.0f;     // a new UV level waiting for the next allowed full redraw
+    double lastFullRedraw = 0.0; // ms
+    float tubeSmooth = 0.0f, activitySmooth = 0.0f;
+    float bgScale = 1.0f;
+
+    // frame-rate governor: if drawing gets slow on this machine, animate less often
+    double paintMsAvg = 0.0;
+    int currentHz = 30;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (BlackLightChorusEditor)
 };

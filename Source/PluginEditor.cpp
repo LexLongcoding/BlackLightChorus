@@ -52,6 +52,7 @@ BlackLightChorusEditor::BlackLightChorusEditor (BlackLightChorusProcessor& p)
         canvas.addAndMakeVisible (*knobs.back());
     }
 
+    tapePath.setOpaque (true);
     canvas.addAndMakeVisible (tapePath);
     canvas.addAndMakeVisible (bar);
 
@@ -62,7 +63,6 @@ BlackLightChorusEditor::BlackLightChorusEditor (BlackLightChorusProcessor& p)
     {
         const int idx = presetBox.getSelectedItemIndex();
         if (idx >= 0 && idx != proc.getCurrentProgram()) proc.setCurrentProgram (idx);
-        else if (idx >= 0) proc.setCurrentProgram (idx);
     };
     prevButton.onClick = [this] { presetBox.setSelectedItemIndex ((proc.getCurrentProgram() + proc.getNumPrograms() - 1) % proc.getNumPrograms()); };
     nextButton.onClick = [this] { presetBox.setSelectedItemIndex ((proc.getCurrentProgram() + 1) % proc.getNumPrograms()); };
@@ -126,6 +126,7 @@ void BlackLightChorusEditor::resized()
     const float s = (float) getWidth() / (float) kW;
     canvas.setTransform (AffineTransform::scale (s));
     renderBackground();
+    bar.setBackdrop (&background, bgScale);
     canvas.repaint();
 }
 
@@ -133,7 +134,10 @@ void BlackLightChorusEditor::paint (Graphics& g) { g.fillAll (theme::wall); }
 
 void BlackLightChorusEditor::renderBackground()
 {
-    const float s = jlimit (1.0f, 4.0f, 2.0f * (float) getWidth() / (float) kW);
+    // render at the real pixel size of the window (no bigger): this runs on the host's UI thread
+    const float display = jlimit (1.0f, 3.0f, (float) Component::getApproximateScaleFactorForComponent (this));
+    const float s = jlimit (1.0f, 3.0f, display * (float) getWidth() / (float) kW);
+    bgScale = s;
     background = Image (Image::RGB, roundToInt ((float) kW * s), roundToInt ((float) kH * s), false);
     Graphics g (background);
     g.addTransform (AffineTransform::scale (s));
@@ -210,35 +214,51 @@ void BlackLightChorusEditor::renderBackground()
 
 void BlackLightChorusEditor::refresh (float dt)
 {
-    // UV level from the settings (smoothed), quantised so the static paint only redraws on real changes
-    const float target = proc.settingsGlow();
-    if (glowSmooth < 0.0f || dt <= 0.0f) glowSmooth = target;
-    else glowSmooth += (target - glowSmooth) * (1.0f - std::exp (-dt / 0.12f));
-    const float q = std::round (glowSmooth * 48.0f) / 48.0f;
-    if (std::abs (q - uv) > 1.0e-4f)
+    // Everything here runs on the host's UI thread, so it only repaints what actually changed:
+    //  * the still background and the knobs only when the UV level changes (at most ~7 times a second),
+    //  * the tube only when its brightness changes visibly,
+    //  * the transport display every frame, but its still parts come from a cached image.
+    const bool test = dt <= 0.0f;
+    if (! test && ! animateWhenHidden && ! isShowing()) return;
+    const double now = Time::getMillisecondCounterHiRes();
+    const double t0 = now;
+
+    const float q = std::round (proc.settingsGlow() * 32.0f) / 32.0f;
+    if (q != uv) pendingUv = q;
+    if (pendingUv >= 0.0f && (uv < 0.0f || now - lastFullRedraw > 150.0 || test))
     {
-        uv = q;
+        uv = pendingUv;
+        pendingUv = -1.0f;
+        lastFullRedraw = now;
         lnf.uv = uv;
-        for (auto& k : knobs) k->setUv (uv);
         renderBackground();
+        bar.setBackdrop (&background, bgScale);
+        for (auto& k : knobs) k->setUv (uv);
         canvas.repaint();
-        presetBox.repaint();
     }
 
     if (presetBox.getSelectedItemIndex() != proc.getCurrentProgram()) syncPresetBox();
 
-    // the tube: settings set the brightness; the audio and the transport make it breathe
+    // the tube: the settings set its brightness; the audio makes it breathe (slowly, so it does not repaint all the time)
     const float act = proc.uiActivity.load (std::memory_order_relaxed);
-    const float tr  = proc.uiTransport.load (std::memory_order_relaxed);
-    const float tubeTarget = glowSmooth * (0.82f + 0.18f * act);
-    tubeSmooth += (tubeTarget - tubeSmooth) * (dt > 0.0f ? 1.0f - std::exp (-dt / 0.08f) : 1.0f);
-    flickerPhase += dt * 9.0f;
-    const float flicker = 1.0f + 0.05f * jlimit (-1.0f, 1.0f, tr / 2.5f) + 0.012f * std::sin (flickerPhase * 7.3f) * std::sin (flickerPhase);
-    bar.setLevel (tubeSmooth * flicker);
+    const float k = test ? 1.0f : 1.0f - std::exp (-dt / 0.3f);
+    activitySmooth += (act - activitySmooth) * k;
+    tubeSmooth += (uv * (0.82f + 0.18f * activitySmooth) - tubeSmooth) * (test ? 1.0f : 1.0f - std::exp (-dt / 0.1f));
+    bar.setLevel (tubeSmooth);
 
     const auto p = proc.readParams();
     TapePath::State s;
-    s.heads = p.heads; s.spacingMs = p.spacingMs; s.transportMs = tr; s.flutterRate = p.flutterRate;
-    s.flutter = p.flutter; s.wow = p.wow; s.uv = uv;
-    tapePath.update (s, dt > 0.0f ? dt : 1.0f / 30.0f);
+    s.heads = p.heads; s.spacingMs = p.spacingMs; s.transportMs = proc.uiTransport.load (std::memory_order_relaxed);
+    s.flutterRate = p.flutterRate; s.flutter = p.flutter; s.wow = p.wow; s.uv = uv;
+    tapePath.update (s, test ? 1.0f / 30.0f : dt);
+
+    if (! test)
+    {
+        // governor: how long our own work took this tick (the paint itself is measured by the host's
+        // frame timing; a slow machine shows up as late timer callbacks too)
+        const double late = jmax (0.0, (double) dt * 1000.0 - 1000.0 / currentHz);
+        paintMsAvg = 0.9 * paintMsAvg + 0.1 * ((Time::getMillisecondCounterHiRes() - t0) + late);
+        const int wantHz = paintMsAvg > 20.0 ? 12 : (paintMsAvg > 10.0 ? 20 : 30);
+        if (wantHz != currentHz) { currentHz = wantHz; startTimerHz (currentHz); }
+    }
 }

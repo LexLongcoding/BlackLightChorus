@@ -3,7 +3,7 @@
 #include <atomic>
 #include "dsp/TapeChorusEngine.h"
 
-class BlackLightChorusProcessor : public juce::AudioProcessor
+class BlackLightChorusProcessor : public juce::AudioProcessor, private juce::AsyncUpdater
 {
 public:
     BlackLightChorusProcessor();
@@ -46,7 +46,11 @@ public:
     blc::Params readParams() const;
 
 private:
+    void handleAsyncUpdate() override;
+    void applyProgram (int);
+
     blc::TapeChorusEngine engine;
+    std::atomic<int> pendingProgram { -1 };
     int currentProgram = 0;
 
     struct Ptrs { std::atomic<float>* p[14] {}; } ptr;

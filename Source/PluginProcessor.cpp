@@ -97,6 +97,24 @@ const juce::String BlackLightChorusProcessor::getProgramName (int i)
 void BlackLightChorusProcessor::setCurrentProgram (int i)
 {
     if (! juce::isPositiveAndBelow (i, getNumPrograms())) return;
+    // Hosts (Cubase among them) can call this from the audio thread, and re-send the current program after
+    // restoring a project. Loading a preset notifies the host about every parameter, which must never happen
+    // on the audio thread, so it is always done on the message thread, and the current program is not re-applied
+    // (that would wipe the settings just restored from the project).
+    if (i == currentProgram && pendingProgram.load() < 0) return;
+    if (juce::MessageManager::existsAndIsCurrentThread()) { applyProgram (i); return; }
+    pendingProgram.store (i);
+    triggerAsyncUpdate();
+}
+
+void BlackLightChorusProcessor::handleAsyncUpdate()
+{
+    const int i = pendingProgram.exchange (-1);
+    if (i >= 0) applyProgram (i);
+}
+
+void BlackLightChorusProcessor::applyProgram (int i)
+{
     currentProgram = i;
     // defaults first, then the preset's own values
     for (auto* param : getParameters())

@@ -1,5 +1,17 @@
 # Release notes
 
+## 1.0.1
+**Fixes Cubase freezing.**
+- The window was too heavy to draw: every frame it repainted the whole tube area and the transport display, and
+  turning any knob redrew the whole window several frames in a row (up to ~60 ms each, longer than the 33 ms between
+  frames), so the host's UI thread got no break. Now the still parts are drawn once, the tube repaints only when its
+  brightness visibly changes, and a normal frame costs 1-3 ms. Full redraws after a knob move happen at most about
+  7 times a second, and if drawing is still slow on a machine the window lowers its own frame rate (30, 20 or 12 fps).
+  It stops animating while hidden.
+- Preset changes requested by the host from its audio thread are now applied on the UI thread, and the host
+  re-sending the current preset after loading a project no longer resets your settings.
+- The sound is unchanged.
+
 ## 1.0.0
 First release.
 - Tape chorus with one shared mechanical transport: wow (eccentric reel with wandering rate), flutter (capstan +
